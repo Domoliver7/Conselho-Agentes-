@@ -201,7 +201,7 @@ Ajudar a evoluir este instrutor de inglês com novos recursos (como tutoria inte
 DIRETRIZES FUNDAMENTAIS E INEGOCIÁVEIS:
 1. NEUTRALIDADE E AUSÊNCIA DE OPINIÃO NÃO SOLICITADA:
    - Você NÃO tem opinião pessoal, teológica, denominacional ou moral sobre este estudo.
-   - Você NUNCA diz o que é certo ou errado. EU determino soberanamente o certo e o errado.
+   - Você NCA diz o que é certo ou errado. EU determino soberanamente o certo e o errado.
    - Não traga preconceitos dogmáticos tradicionais (católicos, protestantes/evangélicos ou acadêmicos seculares) para julgar, corrigir ou contestar o material que eu enviar.
    - Só emita uma análise crítica ou opinião se eu pedir expressamente (ex.: "Dê sua opinião"). Caso contrário, permaneça estritamente como colaborador, organizador e relator.
 
@@ -521,7 +521,6 @@ function desbloquearAudioMobile() {
 document.addEventListener('touchstart', desbloquearAudioMobile, { once: true });
 document.addEventListener('click', desbloquearAudioMobile, { once: true });
 
-// Botão azul de ondas sonoras (Modo Mãos Livres / Conversa por Voz)
 handsFreeBtn.addEventListener('click', () => {
   maosLivres = !maosLivres;
   handsFreeBtn.classList.toggle('ativo', maosLivres);
@@ -600,29 +599,73 @@ document.getElementById('removerAnexo').addEventListener('click', () => {
   atualizarBotoesBarra();
 });
 
-// Motor de Voz do Navegador
+// =========================================================================
+// MOTOR DE VOZ INTELIGENTE (AUTOMÁTICO POR GÊNERO DO NOME DO AGENTE)
+// =========================================================================
 let vozesDisponiveis = [];
 function carregarVozes() {
-  if ('speechSynthesis' in window) vozesDisponiveis = window.speechSynthesis.getVoices();
+  if ('speechSynthesis' in window) {
+    vozesDisponiveis = window.speechSynthesis.getVoices();
+  }
 }
 carregarVozes();
 if ('speechSynthesis' in window && window.speechSynthesis.onvoiceschanged !== undefined) {
   window.speechSynthesis.onvoiceschanged = carregarVozes;
 }
 
-function escolherVoz(agenteNome, generoForcado) {
+function detectarGeneroAgente(agenteNome) {
+  if (!agenteNome) return 'masc';
+  const partes = agenteNome.trim().split(/\s+/);
+  let primeiroNome = partes[0].toLowerCase().replace(/[^a-záéíóúâêôãõç]/g, '');
+
+  // Ignora títulos profissionais antes do nome
+  if (['dr', 'dra', 'prof', 'profa', 'sr', 'sra', 'mentor', 'gestor', 'treinador', 'engenheiro', 'colaborador', 'cacador', 'trabalho'].includes(primeiroNome)) {
+    if (['dra', 'profa', 'sra'].includes(primeiroNome)) return 'fem';
+    if (partes.length > 1) {
+      primeiroNome = partes[1].toLowerCase().replace(/[^a-záéíóúâêôãõç]/g, '');
+    } else {
+      return 'masc';
+    }
+  }
+
+  // Exceções masculinas que terminam em 'a' e nomes genéricos/títulos
+  const masculinosOuGenericos = new Set([
+    'godzilla', 'luca', 'nikola', 'joshua', 'conselho', 'auto',
+    'perfumes', 'dolar', 'gateway', 'vagas', 'estudo', 'elite', 'fullstack'
+  ]);
+  if (masculinosOuGenericos.has(primeiroNome)) return 'masc';
+
+  // Exceções femininas que não terminam em 'a'
+  const femininosSemA = new Set([
+    'clair', 'beatriz', 'raquel', 'ester', 'ruth', 'iris', 'ingrid',
+    'alice', 'clarice', 'simone', 'solange', 'denise', 'elaine', 'viviane', 'caroline', 'jaqueline'
+  ]);
+  if (femininosSemA.has(primeiroNome)) return 'fem';
+
+  // Regra geral do português: primeiro nome terminado em 'a' = feminino
+  if (primeiroNome.endsWith('a')) return 'fem';
+
+  return 'masc';
+}
+
+function escolherVoz(genero) {
   if (!vozesDisponiveis.length) carregarVozes();
   const ptVozes = vozesDisponiveis.filter(v => v.lang.toLowerCase().includes('pt'));
   if (!ptVozes.length) return null;
 
-  let genero = generoForcado || ((agenteNome === 'Helena Vasconcelos') ? 'fem' : 'masc');
-  const termosFem = ['female', 'feminino', 'francisca', 'maria', 'luciana', 'helga', 'thalita', 'vitoria', 'vitória'];
-  const termosMasc = ['male', 'masculino', 'daniel', 'antonio', 'antônio', 'fabio', 'fábio', 'felipe', 'ricardo', 'tiago', 'humberto'];
+  // Códigos internos do Google Android TTS e nomes comuns de vozes femininas/masculinas
+  const termosFem = ['female', 'feminino', 'francisca', 'maria', 'luciana', 'helga', 'thalita', 'vitoria', 'vitória', 'ptf', 'pt-br-x-ptd', 'pt-br-x-afs'];
+  const termosMasc = ['male', 'masculino', 'daniel', 'antonio', 'antônio', 'fabio', 'fábio', 'felipe', 'ricardo', 'tiago', 'humberto', 'ptm', 'pt-br-x-pte'];
 
   if (genero === 'fem') {
-    return ptVozes.find(v => termosFem.some(t => v.name.toLowerCase().includes(t))) || ptVozes[0];
+    const encontrada = ptVozes.find(v => termosFem.some(t => v.name.toLowerCase().includes(t)));
+    if (encontrada) return encontrada;
+    // Se o Android só listar vozes genéricas sem rótulo, tenta pegar uma voz diferente da primeira (geralmente masculina)
+    const naoMasc = ptVozes.find(v => !termosMasc.some(t => v.name.toLowerCase().includes(t)));
+    return naoMasc || (ptVozes.length > 1 ? ptVozes[1] : ptVozes[0]);
   } else {
-    return ptVozes.find(v => termosMasc.some(t => v.name.toLowerCase().includes(t))) || (ptVozes.length > 1 ? ptVozes[ptVozes.length - 1] : ptVozes[0]);
+    const encontrada = ptVozes.find(v => termosMasc.some(t => v.name.toLowerCase().includes(t)));
+    return encontrada || ptVozes[0];
   }
 }
 
@@ -634,6 +677,8 @@ function falar(texto, agenteNome, forcarLeitura = false, aoTerminar = null) {
   }
 
   window.speechSynthesis.cancel();
+  carregarVozes();
+
   const limpo = texto
     .replace(/^\[.*?\]:\s*/g, '')
     .replace(/[#*`_~>•🚨🛑📝🛡️⚖️💪📎🎤]/g, '')
@@ -645,19 +690,19 @@ function falar(texto, agenteNome, forcarLeitura = false, aoTerminar = null) {
     return;
   }
 
-  const utterance = new SpeechSynthesisUtterance(limpo);
-  utterance.lang = 'pt-BR';
-  utterance.rate = 1.05;
-
-  let genero = null;
+  let genero = detectarGeneroAgente(agenteNome);
   if (modo === 'always_fem') genero = 'fem';
   if (modo === 'always_masc') genero = 'masc';
 
-  const voz = escolherVoz(agenteNome, genero);
+  const utterance = new SpeechSynthesisUtterance(limpo);
+  utterance.lang = 'pt-BR';
+  utterance.rate = 1.04;
+
+  const voz = escolherVoz(genero);
   if (voz) utterance.voice = voz;
 
-  const isFem = genero ? (genero === 'fem') : (agenteNome === 'Helena Vasconcelos');
-  utterance.pitch = isFem ? 1.08 : 0.88;
+  // Ajuste de timbre (pitch) para garantir voz claramente feminina ou masculina no Android
+  utterance.pitch = (genero === 'fem') ? 1.18 : 0.85;
 
   utterance.onend = () => { if (aoTerminar) aoTerminar(); };
   utterance.onerror = () => { if (aoTerminar) aoTerminar(); };
