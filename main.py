@@ -1,4 +1,5 @@
 import os
+import base64
 from flask import Flask, request, jsonify
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_limiter import Limiter
@@ -8,6 +9,7 @@ from google.genai import types
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # Limite de 16 MB para anexos/áudio
 
 client = genai.Client()
 
@@ -341,65 +343,486 @@ CHAT_HTML = (
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Conselho de Agentes - Master</title>
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Conselho de Agentes</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
-body { font-family: sans-serif; margin: 20px; background: #121212; color: #fff; }
-.container { max-width: 600px; margin: auto; }
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-#chat { height: 400px; border: 1px solid #333; padding: 10px; overflow-y: scroll; margin-bottom: 10px; background: #1e1e1e; border-radius: 5px; }
-.msg { margin-bottom: 10px; padding: 8px; border-radius: 5px; white-space: pre-wrap; }
-.user { background: #007bff; text-align: right; }
-.bot { background: #333; text-align: left; }
-.error { color: #ff5555; }
-.loading { color: #aaa; font-style: italic; }
-.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
-input[type="text"] { flex-grow: 1; padding: 10px; border-radius: 5px; border: 1px solid #444; background: #222; color: #fff; min-width: 200px; }
-button { padding: 10px 20px; border-radius: 5px; border: none; background: #007bff; color: white; cursor: pointer; }
-button:disabled { background: #555; cursor: not-allowed; }
-select { padding: 10px; border-radius: 5px; background: #222; color: #fff; border: 1px solid #444; width: 100%; }
+* { box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0; background: #000000; color: #e3e3e3; }
+.container { max-width: 600px; margin: auto; display: flex; flex-direction: column; height: 100dvh; padding: 8px 12px 12px; }
+
+/* Cabeçalho limpo estilo Gemini */
+.header { display: flex; justify-content: space-between; align-items: center; padding: 4px 0 10px; gap: 6px; }
+.header-left { display: flex; align-items: center; gap: 4px; }
+.agent-picker-wrap { position: relative; display: flex; align-items: center; justify-content: center; flex-grow: 1; }
+#agentSelect {
+  appearance: none; -webkit-appearance: none;
+  background: transparent; color: #e3e3e3; border: none;
+  font-size: 16px; font-weight: 500; text-align: center;
+  padding: 6px 22px 6px 8px; cursor: pointer; max-width: 210px;
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+}
+#agentSelect option { background: #1e1f20; color: #fff; font-size: 15px; }
+.picker-arrow { position: relative; left: -16px; pointer-events: none; font-size: 12px; color: #9aa0a6; }
+.header-right { display: flex; align-items: center; gap: 4px; }
+.icon-top { background: transparent; border: none; color: #c4c7c5; font-size: 17px; padding: 6px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.icon-top:active { background: #1e1f20; }
+#voiceModeSelect { background: #1e1f20; color: #c4c7c5; border: 1px solid #333; border-radius: 14px; font-size: 11px; padding: 4px 7px; }
+
+/* Área de Mensagens */
+#chat { flex-grow: 1; overflow-y: auto; padding: 4px 2px; display: flex; flex-direction: column; gap: 14px; }
+.msg { padding: 10px 14px; border-radius: 18px; white-space: pre-wrap; line-height: 1.5; font-size: 15.5px; word-wrap: break-word; }
+.msg strong { color: #ffffff; font-weight: 600; }
+.user { background: #1e1f20; color: #e3e3e3; align-self: flex-end; max-width: 85%; border-bottom-right-radius: 4px; }
+.bot { background: transparent; color: #e3e3e3; align-self: flex-start; width: 100%; padding: 4px 2px; }
+.bot-badge { font-size: 12px; color: #8ab4f8; font-weight: 600; margin-bottom: 4px; display: block; }
+.msg-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.btn-msg-icon { background: transparent; border: none; color: #9aa0a6; font-size: 15px; padding: 4px 6px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.btn-msg-icon:active { background: #1e1f20; color: #fff; }
+.error { color: #f28b82; }
+.loading { color: #9aa0a6; font-style: italic; }
+
+/* Barra Inferior Pílula (Estilo Gemini) */
+.bottom-area { position: relative; padding-top: 6px; }
+.anexo-preview { display: none; align-items: center; justify-content: space-between; background: #1e1f20; border: 1px solid #3c4043; padding: 6px 12px; border-radius: 12px; font-size: 13px; margin-bottom: 6px; color: #8ab4f8; }
+.anexo-preview button { background: transparent; color: #f28b82; border: none; font-size: 15px; cursor: pointer; }
+.attach-menu { display: none; position: absolute; bottom: 62px; left: 4px; background: #1e1f20; border: 1px solid #3c4043; border-radius: 14px; padding: 6px; flex-direction: column; gap: 4px; z-index: 30; box-shadow: 0 6px 20px rgba(0,0,0,0.85); }
+.attach-menu.aberto { display: flex; }
+.attach-menu button { background: transparent; color: #e3e3e3; border: none; border-radius: 8px; text-align: left; font-size: 14px; padding: 10px 14px; cursor: pointer; }
+.attach-menu button:active { background: #2d2f31; }
+
+.pill-bar {
+  display: flex; align-items: center; background: #1e1f20;
+  border-radius: 28px; padding: 4px 6px 4px 6px; gap: 4px;
+  border: 1px solid #2d2f31;
+}
+.btn-plus {
+  width: 40px; height: 40px; border-radius: 50%; border: none;
+  background: transparent; color: #c4c7c5; font-size: 24px; font-weight: 300;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer;
+}
+.btn-plus:active { background: #2d2f31; }
+input[type="text"] {
+  flex-grow: 1; height: 40px; border: none; background: transparent;
+  color: #e3e3e3; font-size: 15.5px; outline: none; min-width: 0; padding: 0 4px;
+}
+input[type="text"]::placeholder { color: #8e918f; }
+
+.btn-mic-icon {
+  width: 40px; height: 40px; border-radius: 50%; border: none;
+  background: transparent; color: #c4c7c5; font-size: 19px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer;
+}
+.btn-mic-icon.gravando { background: #dc3545; color: #fff; animation: pulse 1s infinite; }
+
+.btn-live-wave {
+  width: 40px; height: 40px; border-radius: 50%; border: none;
+  background: #283593; color: #a8c7fa; font-size: 17px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer;
+}
+.btn-live-wave.ativo { background: #1a73e8; color: #fff; box-shadow: 0 0 12px rgba(26,115,232,0.7); animation: pulse 1.2s infinite; }
+
+.btn-send {
+  width: 40px; height: 40px; border-radius: 50%; border: none;
+  background: #a8c7fa; color: #041e49; font-size: 17px; font-weight: bold;
+  display: none; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer;
+}
+.btn-send:disabled, .btn-mic-icon:disabled { opacity: 0.4; cursor: not-allowed; }
+@keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.08); } 100% { transform: scale(1); } }
 </style>
 </head>
 <body>
 <div class="container">
   <div class="header">
-    <h1>Conselho de Agentes</h1>
-    <button id="limpar" title="Limpar conversa">🗑️</button>
-  </div>
-  <div id="chat"></div>
-  <form class="controls" id="form">
-    <select id="agentSelect">
-      <option value="auto">Seleção Automática (IA Maestro)</option>
-      '''
+    <div class="header-left">
+      <button id="limpar" class="icon-top" title="Nova conversa / Limpar">📝</button>
+    </div>
+
+    <div class="agent-picker-wrap">
+      <select id="agentSelect" title="Escolher Especialista">
+        <option value="auto">Conselho (Auto)</option>
+        '''
     + "".join(f'<option value="{name}">{name}</option>' for name in AGENTES.keys())
     + r'''
-    </select>
-    <input type="text" id="userInput" maxlength="2000" autocomplete="off" placeholder="Digite sua mensagem...">
-    <button type="submit" id="enviarBtn">Enviar</button>
+      </select>
+      <span class="picker-arrow">⌄</span>
+    </div>
+
+    <div class="header-right">
+      <select id="voiceModeSelect" title="Configuração de Voz">
+        <option value="smart">Auto</option>
+        <option value="always_masc">Masc</option>
+        <option value="always_fem">Fem</option>
+        <option value="mute">Mudo</option>
+      </select>
+      <button id="pararAudio" class="icon-top" title="Silenciar fala agora">🔇</button>
+    </div>
+  </div>
+
+  <div id="chat"></div>
+
+  <form class="bottom-area" id="form">
+    <div id="anexoPreview" class="anexo-preview">
+      <span id="anexoNome">Arquivo anexado</span>
+      <button type="button" id="removerAnexo" title="Remover">✖</button>
+    </div>
+
+    <div id="attachMenu" class="attach-menu">
+      <button type="button" id="optFoto">📷 Foto ou Galeria</button>
+      <button type="button" id="optDoc">📄 Documento / PDF / Nuvem</button>
+    </div>
+
+    <input type="file" id="fileFoto" accept="image/*" style="display:none">
+    <input type="file" id="fileDoc" accept=".pdf,.txt,.csv,.json,.md,.doc,.docx,application/pdf,text/*" style="display:none">
+
+    <div class="pill-bar">
+      <button type="button" id="plusBtn" class="btn-plus" title="Anexar">+</button>
+      <input type="text" id="userInput" maxlength="2000" autocomplete="off" placeholder="Peça ao Conselho">
+      <button type="button" id="micBtn" class="btn-mic-icon" title="Gravar áudio">🎤</button>
+      <button type="button" id="handsFreeBtn" class="btn-live-wave" title="Conversa contínua por voz (Mãos Livres)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="4" y="9" width="2.2" height="6" rx="1.1"/>
+          <rect x="8.5" y="5" width="2.2" height="14" rx="1.1"/>
+          <rect x="13" y="7" width="2.2" height="10" rx="1.1"/>
+          <rect x="17.5" y="10" width="2.2" height="4" rx="1.1"/>
+        </svg>
+      </button>
+      <button type="submit" id="enviarBtn" class="btn-send" title="Enviar">➤</button>
+    </div>
   </form>
 </div>
+
 <script>
 const chat = document.getElementById('chat');
 const input = document.getElementById('userInput');
-const btn = document.getElementById('enviarBtn');
+const enviarBtn = document.getElementById('enviarBtn');
+const micBtn = document.getElementById('micBtn');
+const handsFreeBtn = document.getElementById('handsFreeBtn');
+const plusBtn = document.getElementById('plusBtn');
+const attachMenu = document.getElementById('attachMenu');
 const agentSelect = document.getElementById('agentSelect');
+const voiceModeSelect = document.getElementById('voiceModeSelect');
+const anexoPreview = document.getElementById('anexoPreview');
+const anexoNome = document.getElementById('anexoNome');
+
+let arquivoAnexado = null;
+let audioDesbloqueado = false;
+let maosLivres = false;
+
+function desbloquearAudioMobile() {
+  if (audioDesbloqueado || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance('');
+  u.volume = 0;
+  window.speechSynthesis.speak(u);
+  audioDesbloqueado = true;
+}
+document.addEventListener('touchstart', desbloquearAudioMobile, { once: true });
+document.addEventListener('click', desbloquearAudioMobile, { once: true });
+
+// Botão azul de ondas sonoras (Modo Mãos Livres / Conversa por Voz)
+handsFreeBtn.addEventListener('click', () => {
+  maosLivres = !maosLivres;
+  handsFreeBtn.classList.toggle('ativo', maosLivres);
+  if (maosLivres) {
+    if (voiceModeSelect.value === 'mute') voiceModeSelect.value = 'smart';
+    if (!gravandoAudio) iniciarGravacao();
+  } else {
+    if (gravandoAudio && mediaRecorder) mediaRecorder.stop();
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  }
+});
+
+voiceModeSelect.value = localStorage.getItem('voz_modo_master') || 'smart';
+voiceModeSelect.addEventListener('change', () => {
+  localStorage.setItem('voz_modo_master', voiceModeSelect.value);
+  if (voiceModeSelect.value === 'mute' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+});
+
+function atualizarBotoesBarra() {
+  if (input.value.trim().length > 0 || arquivoAnexado) {
+    enviarBtn.style.display = 'flex';
+    micBtn.style.display = 'none';
+    handsFreeBtn.style.display = 'none';
+  } else {
+    enviarBtn.style.display = 'none';
+    micBtn.style.display = 'flex';
+    handsFreeBtn.style.display = 'flex';
+  }
+}
+input.addEventListener('input', atualizarBotoesBarra);
+
+plusBtn.addEventListener('click', () => attachMenu.classList.toggle('aberto'));
+document.addEventListener('click', (e) => {
+  if (!plusBtn.contains(e.target) && !attachMenu.contains(e.target)) {
+    attachMenu.classList.remove('aberto');
+  }
+});
+
+document.getElementById('optFoto').addEventListener('click', () => {
+  attachMenu.classList.remove('aberto');
+  document.getElementById('fileFoto').click();
+});
+document.getElementById('optDoc').addEventListener('click', () => {
+  attachMenu.classList.remove('aberto');
+  document.getElementById('fileDoc').click();
+});
+
+function processarArquivo(file) {
+  if (!file) return;
+  if (file.size > 12 * 1024 * 1024) {
+    alert('Arquivo muito grande (máximo 12 MB).');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    arquivoAnexado = {
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      base64: reader.result.split(',')[1]
+    };
+    anexoNome.textContent = '📎 ' + file.name;
+    anexoPreview.style.display = 'flex';
+    atualizarBotoesBarra();
+  };
+  reader.readAsDataURL(file);
+}
+
+document.getElementById('fileFoto').addEventListener('change', e => processarArquivo(e.target.files[0]));
+document.getElementById('fileDoc').addEventListener('change', e => processarArquivo(e.target.files[0]));
+
+document.getElementById('removerAnexo').addEventListener('click', () => {
+  arquivoAnexado = null;
+  document.getElementById('fileFoto').value = '';
+  document.getElementById('fileDoc').value = '';
+  anexoPreview.style.display = 'none';
+  atualizarBotoesBarra();
+});
+
+// Motor de Voz do Navegador
+let vozesDisponiveis = [];
+function carregarVozes() {
+  if ('speechSynthesis' in window) vozesDisponiveis = window.speechSynthesis.getVoices();
+}
+carregarVozes();
+if ('speechSynthesis' in window && window.speechSynthesis.onvoiceschanged !== undefined) {
+  window.speechSynthesis.onvoiceschanged = carregarVozes;
+}
+
+function escolherVoz(agenteNome, generoForcado) {
+  if (!vozesDisponiveis.length) carregarVozes();
+  const ptVozes = vozesDisponiveis.filter(v => v.lang.toLowerCase().includes('pt'));
+  if (!ptVozes.length) return null;
+
+  let genero = generoForcado || ((agenteNome === 'Helena Vasconcelos') ? 'fem' : 'masc');
+  const termosFem = ['female', 'feminino', 'francisca', 'maria', 'luciana', 'helga', 'thalita', 'vitoria', 'vitória'];
+  const termosMasc = ['male', 'masculino', 'daniel', 'antonio', 'antônio', 'fabio', 'fábio', 'felipe', 'ricardo', 'tiago', 'humberto'];
+
+  if (genero === 'fem') {
+    return ptVozes.find(v => termosFem.some(t => v.name.toLowerCase().includes(t))) || ptVozes[0];
+  } else {
+    return ptVozes.find(v => termosMasc.some(t => v.name.toLowerCase().includes(t))) || (ptVozes.length > 1 ? ptVozes[ptVozes.length - 1] : ptVozes[0]);
+  }
+}
+
+function falar(texto, agenteNome, forcarLeitura = false, aoTerminar = null) {
+  const modo = voiceModeSelect.value;
+  if ((modo === 'mute' && !forcarLeitura) || !('speechSynthesis' in window)) {
+    if (aoTerminar) aoTerminar();
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+  const limpo = texto
+    .replace(/^\[.*?\]:\s*/g, '')
+    .replace(/[#*`_~>•🚨🛑📝🛡️⚖️💪📎🎤]/g, '')
+    .replace(/https?:\/\/\S+/g, 'link disponível na tela')
+    .trim();
+
+  if (!limpo) {
+    if (aoTerminar) aoTerminar();
+    return;
+  }
+
+  const utterance = new SpeechSynthesisUtterance(limpo);
+  utterance.lang = 'pt-BR';
+  utterance.rate = 1.05;
+
+  let genero = null;
+  if (modo === 'always_fem') genero = 'fem';
+  if (modo === 'always_masc') genero = 'masc';
+
+  const voz = escolherVoz(agenteNome, genero);
+  if (voz) utterance.voice = voz;
+
+  const isFem = genero ? (genero === 'fem') : (agenteNome === 'Helena Vasconcelos');
+  utterance.pitch = isFem ? 1.08 : 0.88;
+
+  utterance.onend = () => { if (aoTerminar) aoTerminar(); };
+  utterance.onerror = () => { if (aoTerminar) aoTerminar(); };
+
+  window.speechSynthesis.speak(utterance);
+}
+
+document.getElementById('pararAudio').addEventListener('click', () => {
+  maosLivres = false;
+  handsFreeBtn.classList.remove('ativo');
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+});
+
+// Gravação de Voz Real via Microfone
+let mediaRecorder = null;
+let audioChunks = [];
+let gravandoAudio = false;
+
+async function iniciarGravacao() {
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  if (gravandoAudio) return;
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioChunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+
+    mediaRecorder.ondataavailable = event => {
+      if (event.data.size > 0) audioChunks.push(event.data);
+    };
+
+    mediaRecorder.onstart = () => {
+      gravandoAudio = true;
+      micBtn.classList.add('gravando');
+      micBtn.textContent = '⏹️';
+      input.placeholder = 'Ouvindo... toque no ⏹️ para enviar';
+    };
+
+    mediaRecorder.onstop = () => {
+      gravandoAudio = false;
+      micBtn.classList.remove('gravando');
+      micBtn.textContent = '🎤';
+      input.placeholder = 'Peça ao Conselho';
+      stream.getTracks().forEach(track => track.stop());
+
+      if (!audioChunks.length) return;
+      const audioBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+      const reader = new FileReader();
+      reader.onload = () => {
+        const base64Audio = reader.result.split(',')[1];
+        enviarMensagem({
+          texto: input.value.trim(),
+          audioBase64: base64Audio,
+          audioMime: audioBlob.type || 'audio/webm',
+          origemVoz: true
+        });
+        input.value = '';
+        atualizarBotoesBarra();
+      };
+      reader.readAsDataURL(audioBlob);
+    };
+
+    mediaRecorder.start();
+  } catch (err) {
+    maosLivres = false;
+    handsFreeBtn.classList.remove('ativo');
+    alert('Permita o acesso ao microfone no navegador para usar voz.');
+  }
+}
+
+micBtn.addEventListener('click', () => {
+  if (gravandoAudio && mediaRecorder) {
+    mediaRecorder.stop();
+  } else {
+    iniciarGravacao();
+  }
+});
+
+// Histórico separado por agente
+function chaveHistorico() {
+  return 'historico_agente_' + agentSelect.value;
+}
 
 let historico = [];
-try { historico = JSON.parse(localStorage.getItem('historico_master') || '[]'); } catch (e) { historico = []; }
-historico.forEach(m => addMsg(m.role === 'user' ? 'user' : 'bot', m.role === 'user' ? 'Você:' : 'Agente:', m.text));
+function carregarHistoricoAgente() {
+  chat.innerHTML = '';
+  try {
+    historico = JSON.parse(localStorage.getItem(chaveHistorico()) || '[]');
+  } catch (e) {
+    historico = [];
+  }
+  historico.forEach(m => addMsg(m.role === 'user' ? 'user' : 'bot', m.text, m.agent));
+}
+
+agentSelect.value = localStorage.getItem('agente_selecionado_master') || 'auto';
+carregarHistoricoAgente();
+
+agentSelect.addEventListener('change', () => {
+  localStorage.setItem('agente_selecionado_master', agentSelect.value);
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  carregarHistoricoAgente();
+});
 
 function salvar() {
   historico = historico.slice(-10);
-  localStorage.setItem('historico_master', JSON.stringify(historico));
+  localStorage.setItem(chaveHistorico(), JSON.stringify(historico));
 }
 
-function addMsg(cls, label, text) {
+function formatarTextoSeguro(container, text) {
+  const partes = text.split(/(\*\*.*?\*\*)/g);
+  partes.forEach(parte => {
+    if (parte.startsWith('**') && parte.endsWith('**') && parte.length > 4) {
+      const strong = document.createElement('strong');
+      strong.textContent = parte.slice(2, -2);
+      container.appendChild(strong);
+    } else {
+      container.appendChild(document.createTextNode(parte));
+    }
+  });
+}
+
+function addMsg(cls, text, agentName = '') {
   const div = document.createElement('div');
   div.className = 'msg ' + cls;
-  const b = document.createElement('b');
-  b.textContent = label + ' ';
-  div.appendChild(b);
-  div.appendChild(document.createTextNode(text));
+
+  if (cls === 'bot' && agentName) {
+    const badge = document.createElement('span');
+    badge.className = 'bot-badge';
+    badge.textContent = agentName;
+    div.appendChild(badge);
+  }
+
+  const textoLimpoExibicao = text.replace(/^\[.*?\]:\s*/g, '');
+  const spanTexto = document.createElement('span');
+  formatarTextoSeguro(spanTexto, textoLimpoExibicao);
+  div.appendChild(spanTexto);
+
+  if (cls === 'bot' && text) {
+    const actions = document.createElement('div');
+    actions.className = 'msg-actions';
+
+    const btnCopiar = document.createElement('button');
+    btnCopiar.type = 'button';
+    btnCopiar.className = 'btn-msg-icon';
+    btnCopiar.title = 'Copiar resposta';
+    btnCopiar.textContent = '📋';
+    btnCopiar.onclick = () => {
+      navigator.clipboard.writeText(textoLimpoExibicao.trim()).then(() => {
+        btnCopiar.textContent = '✅';
+        setTimeout(() => { btnCopiar.textContent = '📋'; }, 1800);
+      });
+    };
+
+    const btnOuvir = document.createElement('button');
+    btnOuvir.type = 'button';
+    btnOuvir.className = 'btn-msg-icon';
+    btnOuvir.title = 'Ouvir em voz alta';
+    btnOuvir.textContent = '🔊';
+    btnOuvir.onclick = () => falar(text, agentName, true);
+
+    actions.appendChild(btnCopiar);
+    actions.appendChild(btnOuvir);
+    div.appendChild(actions);
+  }
+
   chat.appendChild(div);
   chat.scrollTop = chat.scrollHeight;
   return div;
@@ -407,37 +830,80 @@ function addMsg(cls, label, text) {
 
 document.getElementById('limpar').addEventListener('click', () => {
   historico = [];
-  localStorage.removeItem('historico_master');
+  localStorage.removeItem(chaveHistorico());
   chat.innerHTML = '';
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
 });
 
-document.getElementById('form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const mensagem = input.value.trim();
-  if (!mensagem) return;
-  addMsg('user', 'Você:', mensagem);
-  input.value = '';
-  btn.disabled = true;
-  const aguarde = addMsg('bot loading', '', 'Consultando o Conselho...');
+async function enviarMensagem({ texto = '', audioBase64 = null, audioMime = null, origemVoz = false }) {
+  const anexoAtual = arquivoAnexado;
+  if (!texto && !audioBase64 && !anexoAtual) return;
+
+  let labelUsuario = texto;
+  if (audioBase64) labelUsuario = (texto ? texto + ' ' : '') + '🎤 [Comando de Voz]';
+  if (anexoAtual) labelUsuario = (labelUsuario ? labelUsuario + '\n' : '') + '📎 [' + anexoAtual.name + ']';
+
+  addMsg('user', labelUsuario);
+
+  arquivoAnexado = null;
+  document.getElementById('fileFoto').value = '';
+  document.getElementById('fileDoc').value = '';
+  anexoPreview.style.display = 'none';
+  atualizarBotoesBarra();
+
+  enviarBtn.disabled = true;
+  micBtn.disabled = true;
+  const aguarde = addMsg('bot loading', 'Consultando o Conselho...');
+
   try {
+    const payload = {
+      text: texto,
+      agent: agentSelect.value,
+      history: historico,
+      is_voice: origemVoz
+    };
+    if (audioBase64) payload.audio = { data: audioBase64, mime_type: audioMime };
+    if (anexoAtual) payload.attachment = { data: anexoAtual.base64, mime_type: anexoAtual.mimeType, name: anexoAtual.name };
+
     const res = await fetch('/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ text: mensagem, agent: agentSelect.value, history: historico })
+      body: JSON.stringify(payload)
     });
     const data = await res.json();
     aguarde.remove();
     if (!res.ok) throw new Error(data.error || 'Erro desconhecido');
-    addMsg('bot', 'Agente:', data.reply);
-    historico.push({role: 'user', text: mensagem}, {role: 'model', text: data.reply});
+
+    addMsg('bot', data.reply, data.agent);
+
+    historico.push({role: 'user', text: labelUsuario}, {role: 'model', text: data.reply, agent: data.agent});
     salvar();
+
+    const modo = voiceModeSelect.value;
+    const deveFalar = maosLivres || modo === 'always_masc' || modo === 'always_fem' || (modo === 'smart' && origemVoz);
+
+    if (deveFalar) {
+      falar(data.reply, data.agent, true, () => {
+        if (maosLivres) {
+          setTimeout(() => iniciarGravacao(), 400);
+        }
+      });
+    }
   } catch (err) {
     aguarde.remove();
-    addMsg('bot error', 'Erro:', err.message);
+    addMsg('bot error', 'Erro: ' + err.message);
   } finally {
-    btn.disabled = false;
-    input.focus();
+    enviarBtn.disabled = false;
+    micBtn.disabled = false;
+    atualizarBotoesBarra();
   }
+}
+
+document.getElementById('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const mensagem = input.value.trim();
+  input.value = '';
+  enviarMensagem({ texto: mensagem, origemVoz: false });
 });
 </script>
 </body>
@@ -446,7 +912,7 @@ document.getElementById('form').addEventListener('submit', async e => {
 )
 
 
-def montar_contents(mensagem, historico):
+def montar_contents(mensagem, historico, audio=None, attachment=None):
     contents = []
     for item in historico[-MAX_HISTORICO:]:
         if not isinstance(item, dict):
@@ -455,7 +921,26 @@ def montar_contents(mensagem, historico):
         texto = str(item.get("text", ""))[:MAX_CARACTERES].strip()
         if role in ("user", "model") and texto:
             contents.append(types.Content(role=role, parts=[types.Part(text=texto)]))
-    contents.append(types.Content(role="user", parts=[types.Part(text=mensagem)]))
+
+    partes_atuais = []
+    if attachment and attachment.get("data") and attachment.get("mime_type"):
+        raw_bytes = base64.b64decode(attachment["data"])
+        partes_atuais.append(
+            types.Part.from_bytes(data=raw_bytes, mime_type=attachment["mime_type"])
+        )
+
+    if audio and audio.get("data") and audio.get("mime_type"):
+        audio_bytes = base64.b64decode(audio["data"])
+        partes_atuais.append(
+            types.Part.from_bytes(data=audio_bytes, mime_type=audio["mime_type"])
+        )
+        if not mensagem:
+            mensagem = "Ouça o áudio enviado pelo usuário e responda diretamente à solicitação."
+
+    if mensagem:
+        partes_atuais.append(types.Part(text=mensagem))
+
+    contents.append(types.Content(role="user", parts=partes_atuais))
     return contents
 
 
@@ -468,8 +953,16 @@ def chamar_gemini(contents, system_instruction):
     return (r.text or "").strip() or "O modelo não devolveu resposta. Tente reformular."
 
 
-def selecionar_agente(mensagem):
-    conteudo_roteador = [types.Content(role="user", parts=[types.Part(text=mensagem)])]
+def selecionar_agente(mensagem, audio=None, attachment=None):
+    partes = []
+    if attachment and attachment.get("data") and attachment.get("mime_type"):
+        partes.append(types.Part.from_bytes(data=base64.b64decode(attachment["data"]), mime_type=attachment["mime_type"]))
+    if audio and audio.get("data") and audio.get("mime_type"):
+        partes.append(types.Part.from_bytes(data=base64.b64decode(audio["data"]), mime_type=audio["mime_type"]))
+    texto_roteador = mensagem if mensagem else "Analise o áudio ou documento anexado e escolha o especialista ideal."
+    partes.append(types.Part(text=texto_roteador))
+
+    conteudo_roteador = [types.Content(role="user", parts=partes)]
     escolhido = chamar_gemini(conteudo_roteador, ROTEADOR_SYSTEM_PROMPT).replace("**", "").strip(" .\"'")
     if escolhido not in AGENTES:
         return "Godzilla"
@@ -488,9 +981,11 @@ def chat():
     mensagem = str(data.get("text", "")).strip()
     modo_selecao = str(data.get("agent", "auto")).strip()
     historico = data.get("history", [])
+    audio = data.get("audio")
+    attachment = data.get("attachment")
 
-    if not mensagem:
-        return jsonify({"error": "Nenhum texto fornecido."}), 400
+    if not mensagem and not audio and not attachment:
+        return jsonify({"error": "Nenhum texto, áudio ou arquivo fornecido."}), 400
     if len(mensagem) > MAX_CARACTERES:
         return jsonify({"error": f"Mensagem excede o limite de {MAX_CARACTERES} caracteres."}), 400
     if not isinstance(historico, list):
@@ -498,12 +993,12 @@ def chat():
 
     try:
         if modo_selecao == "auto":
-            agente_alvo = selecionar_agente(mensagem)
+            agente_alvo = selecionar_agente(mensagem, audio=audio, attachment=attachment)
         else:
             agente_alvo = modo_selecao if modo_selecao in AGENTES else "Godzilla"
 
         instrucao_final = AGENTES[agente_alvo]
-        conteudo = montar_contents(mensagem, historico)
+        conteudo = montar_contents(mensagem, historico, audio=audio, attachment=attachment)
         resposta_agente = chamar_gemini(conteudo, instrucao_final)
 
         prefixo = f"[{agente_alvo.upper()}]:\n" if modo_selecao == "auto" else ""
